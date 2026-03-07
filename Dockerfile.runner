@@ -1,0 +1,2 @@
+FROM docker.io/n8nio/runners:latest
+COPY n8n-task-runners.json /etc/n8n-task-runners.json

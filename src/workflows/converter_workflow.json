@@ -1,0 +1,635 @@
+{
+  "name": "Jenkins to GitHub Actions Converter (Iterative Review Loop)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "edeab162-ee58-469e-b04c-d1944d3fe050",
+      "name": "00 Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -3120,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/workspace/.data/input/**/Jenkinsfile",
+        "options": {
+          "dataPropertyName": "jenkinsfile_bin"
+        }
+      },
+      "id": "3909adb5-df4e-490d-a973-83f6ff73f206",
+      "name": "01 Read Jenkinsfiles from Input",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -2896,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "jenkinsfile_bin",
+        "destinationKey": "jenkinsfile",
+        "options": {
+          "encoding": "utf8"
+        }
+      },
+      "id": "a9d55b44-a04f-470b-a4f6-2fe12483d8b7",
+      "name": "02 Extract Jenkinsfile Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -2688,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "import os\nfrom datetime import datetime, timezone\n\nconverter_prompt = \"You are a Jenkins-to-GitHub-Actions converter. Output only valid GitHub Actions YAML starting with name:. No markdown fences.\"\nreviewer_prompt = \"You are a strict GitHub Actions reviewer. Respond with STATUS: APPROVED or STATUS: CHANGES_NEEDED plus issues and suggestions.\"\n\nout = []\nfor idx, item in enumerate(_items, start=1):\n    src_json = dict(item.get(\"json\", {}))\n    jenkinsfile = (src_json.get(\"jenkinsfile\") or \"\").strip()\n    if not jenkinsfile:\n        continue\n\n    binary = item.get(\"binary\", {}) or {}\n    meta = binary.get(\"jenkinsfile_bin\", {}) or {}\n    directory = (meta.get(\"directory\") or meta.get(\"fileDirectory\") or \"\").replace(\"\\\\\", \"/\")\n    file_name = meta.get(\"fileName\") or \"Jenkinsfile\"\n\n    source_key = str(idx)\n    source_path = (directory + \"/\" + file_name) if directory else file_name\n\n    output_root = \"/workspace/.data/output\"\n    output_dir = output_root + \"/\" + source_key\n    output_yaml_name = \"ci.yml\"\n    output_report_name = \"report.md\"\n\n    os.makedirs(output_dir, exist_ok=True)\n\n    state = {\n        \"source_index\": idx,\n        \"source_key\": source_key,\n        \"source_path\": source_path,\n        \"jenkinsfile\": jenkinsfile,\n        \"workflow_yaml\": \"\",\n        \"review_feedback\": \"\",\n        \"iteration\": 0,\n        \"max_iterations\": 3,\n        \"status\": \"PENDING\",\n        \"done\": False,\n        \"history\": [],\n        \"started_at\": datetime.now(timezone.utc).isoformat().replace(\"+00:00\", \"Z\"),\n        \"data\": {\n            \"input_root\": \"/workspace/.data/input\",\n            \"output_root\": output_root,\n        },\n        \"output_dir\": output_dir,\n        \"output_yaml_name\": output_yaml_name,\n        \"output_report_name\": output_report_name,\n        \"output_yaml_path\": output_dir + \"/\" + output_yaml_name,\n        \"output_report_path\": output_dir + \"/\" + output_report_name,\n        \"config\": {\n            \"base_url\": \"http://172.18.240.1:1234/v1\",\n            \"api_key\": \"lm-studio\",\n            \"model\": \"qwen2.5-coder-14b-instruct\",\n            \"converter\": {\n                \"temperature\": 0.35,\n                \"top_p\": 0.95,\n                \"top_k\": 40,\n                \"max_tokens\": 4096,\n            },\n            \"reviewer\": {\n                \"temperature\": 0.1,\n                \"top_p\": 0.9,\n                \"top_k\": 20,\n                \"max_tokens\": 4096,\n            },\n        },\n        \"prompts\": {\n            \"converter\": converter_prompt,\n            \"reviewer\": reviewer_prompt,\n        },\n    }\n\n    out.append({\"json\": state})\n\nif not out:\n    raise Exception(\"No Jenkinsfiles found in /workspace/.data/input/**/Jenkinsfile\")\n\nreturn out"
+      },
+      "id": "9df59cc8-c075-46a8-9694-e385aff95fec",
+      "name": "03 Initialize Conversion State (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2448,
+        -16
+      ],
+      "notesInFlow": true,
+      "notes": "Builds per-source state, output paths, iteration counters, and model config."
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "out = []\nfor item in _items:\n    state = dict(item.get(\"json\", {}))\n\n    if int(state.get(\"iteration\", 0)) == 0:\n        user_prompt = \"\\n\".join([\n            \"Convert the following Jenkinsfile to a GitHub Actions workflow YAML.\",\n            \"\",\n            \"```groovy\",\n            state.get(\"jenkinsfile\", \"\"),\n            \"```\",\n        ])\n    else:\n        user_prompt = \"\\n\".join([\n            \"The reviewer found issues with your previous output. Please fix them and output the complete corrected YAML.\",\n            \"\",\n            \"## Reviewer Feedback\",\n            state.get(\"review_feedback\", \"\") or \"(none provided)\",\n            \"\",\n            \"## Original Jenkinsfile\",\n            \"```groovy\",\n            state.get(\"jenkinsfile\", \"\"),\n            \"```\",\n            \"\",\n            \"## Your Previous Output\",\n            \"```yaml\",\n            state.get(\"workflow_yaml\", \"\") or \"# empty\",\n            \"```\",\n        ])\n\n    cfg = state[\"config\"]\n    conv = cfg[\"converter\"]\n    state[\"converter_request\"] = {\n        \"model\": cfg[\"model\"],\n        \"temperature\": conv[\"temperature\"],\n        \"top_p\": conv[\"top_p\"],\n        \"top_k\": conv[\"top_k\"],\n        \"max_tokens\": conv[\"max_tokens\"],\n        \"messages\": [\n            {\"role\": \"system\", \"content\": state[\"prompts\"][\"converter\"]},\n            {\"role\": \"user\", \"content\": user_prompt},\n        ],\n    }\n\n    out.append({\"json\": state})\n\nreturn out"
+      },
+      "id": "e7e4dfdc-788c-4fb1-9110-e417fe2dbd10",
+      "name": "04 Build Converter Request (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2192,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($json.config.base_url && $json.config.base_url.startsWith(\"https://\") ? \"https://\" : \"http://\") + $json.config.base_url.replace(/^https?:\\/\\//, \"\").replace(/\\/+$/, \"\") + \"/chat/completions\" }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ \"Bearer \" + $json.config.api_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.converter_request) }}",
+        "options": {}
+      },
+      "id": "4d012c99-25d3-43ae-8f12-9fc14642406c",
+      "name": "05 Invoke Converter LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -1936,
+        -16
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "alwaysOutputData": true,
+      "notesInFlow": true,
+      "onError": "continueRegularOutput",
+      "notes": "Converter call with retries and error output routing for robust looping."
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "id": "f5dfec5c-d0a0-4cb7-ad7e-fcf895af7515",
+      "name": "06 Merge Converter Request + Response",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -1696,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "def extract_response_payload(state):\n    if isinstance(state.get(\"choices\"), list) and state.get(\"choices\"):\n        return state\n\n    body = state.get(\"body\")\n    if isinstance(body, dict) and isinstance(body.get(\"choices\"), list) and body.get(\"choices\"):\n        return body\n\n    data = state.get(\"data\")\n    if isinstance(data, dict) and isinstance(data.get(\"choices\"), list) and data.get(\"choices\"):\n        return data\n\n    return {}\n\ndef normalize_message_content(raw):\n    if isinstance(raw, str):\n        return raw\n    if isinstance(raw, list):\n        parts = []\n        for part in raw:\n            if isinstance(part, dict) and isinstance(part.get(\"text\"), str):\n                parts.append(part.get(\"text\"))\n            elif part is not None:\n                parts.append(str(part))\n        return \"\".join(parts)\n    if raw is None:\n        return \"\"\n    return str(raw)\n\nout = []\nfor item in _items:\n    state = dict(item.get(\"json\", {}))\n    payload = extract_response_payload(state)\n\n    content = \"\"\n    choices = payload.get(\"choices\") if isinstance(payload, dict) else None\n    if isinstance(choices, list) and choices:\n        first = choices[0] or {}\n        message = first.get(\"message\") or {}\n        content = normalize_message_content(message.get(\"content\")).strip()\n\n    yaml_text = content\n    if yaml_text.startswith(\"```yaml\"):\n        yaml_text = yaml_text[7:]\n    if yaml_text.startswith(\"```\"):\n        yaml_text = yaml_text[3:]\n    if yaml_text.endswith(\"```\"):\n        yaml_text = yaml_text[:-3]\n    yaml_text = yaml_text.strip()\n\n    state[\"iteration\"] = int(state.get(\"iteration\", 0)) + 1\n    history = list(state.get(\"history\", []))\n    convert_result = \"Generated YAML\" if state[\"iteration\"] == 1 else \"Applied reviewer feedback\"\n\n    if yaml_text:\n        state[\"workflow_yaml\"] = yaml_text\n        state[\"status\"] = \"IN_PROGRESS\"\n        state[\"review_feedback\"] = \"\"\n        history.append({\n            \"iteration\": state[\"iteration\"],\n            \"action\": \"convert\",\n            \"result\": convert_result,\n            \"comment\": \"\",\n        })\n    else:\n        state[\"status\"] = \"CHANGES_NEEDED\"\n        state[\"review_feedback\"] = \"Converter returned an empty response.\"\n        history.append({\n            \"iteration\": state[\"iteration\"],\n            \"action\": \"convert\",\n            \"result\": \"Empty response\",\n            \"comment\": \"Converter output was empty\",\n        })\n\n    state[\"history\"] = history\n    state[\"done\"] = False\n    state.pop(\"converter_request\", None)\n    state.pop(\"body\", None)\n    state.pop(\"data\", None)\n\n    out.append({\"json\": state})\n\nreturn out"
+      },
+      "id": "71a3e982-0e23-44de-abfc-85db6cbb359a",
+      "name": "07 Parse Converter Output + Iteration (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1456,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "out = []\nfor item in _items:\n    state = dict(item.get(\"json\", {}))\n    yaml_for_review = state.get(\"workflow_yaml\", \"\").strip() or \"# Empty workflow output\"\n\n    user_prompt = \"\\n\".join([\n        \"Review the following GitHub Actions YAML conversion.\",\n        \"\",\n        \"## Original Jenkinsfile\",\n        \"```groovy\",\n        state.get(\"jenkinsfile\", \"\"),\n        \"```\",\n        \"\",\n        \"## Generated GitHub Actions YAML\",\n        \"```yaml\",\n        yaml_for_review,\n        \"```\",\n    ])\n\n    cfg = state[\"config\"]\n    rev = cfg[\"reviewer\"]\n    state[\"reviewer_request\"] = {\n        \"model\": cfg[\"model\"],\n        \"temperature\": rev[\"temperature\"],\n        \"top_p\": rev[\"top_p\"],\n        \"top_k\": rev[\"top_k\"],\n        \"max_tokens\": rev[\"max_tokens\"],\n        \"messages\": [\n            {\"role\": \"system\", \"content\": state[\"prompts\"][\"reviewer\"]},\n            {\"role\": \"user\", \"content\": user_prompt},\n        ],\n    }\n\n    out.append({\"json\": state})\n\nreturn out"
+      },
+      "id": "dd966110-824a-4443-98e8-4bdc39a95c83",
+      "name": "08 Build Reviewer Request (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1216,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($json.config.base_url && $json.config.base_url.startsWith(\"https://\") ? \"https://\" : \"http://\") + $json.config.base_url.replace(/^https?:\\/\\//, \"\").replace(/\\/+$/, \"\") + \"/chat/completions\" }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ \"Bearer \" + $json.config.api_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.reviewer_request) }}",
+        "options": {}
+      },
+      "id": "1ff0cfbd-7711-48af-afcc-1d6e2d91c085",
+      "name": "09 Invoke Reviewer LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -976,
+        -16
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "alwaysOutputData": true,
+      "notesInFlow": true,
+      "onError": "continueRegularOutput",
+      "notes": "Reviewer call with retries and explicit error output routing."
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "id": "c7badc5b-00b2-4a5b-830f-45cc81c1aaeb",
+      "name": "10 Merge Reviewer Request + Response",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -736,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "import re\n\ndef extract_response_payload(state):\n    if isinstance(state.get(\"choices\"), list) and state.get(\"choices\"):\n        return state\n\n    body = state.get(\"body\")\n    if isinstance(body, dict) and isinstance(body.get(\"choices\"), list) and body.get(\"choices\"):\n        return body\n\n    data = state.get(\"data\")\n    if isinstance(data, dict) and isinstance(data.get(\"choices\"), list) and data.get(\"choices\"):\n        return data\n\n    return {}\n\ndef normalize_message_content(raw):\n    if isinstance(raw, str):\n        return raw\n    if isinstance(raw, list):\n        parts = []\n        for part in raw:\n            if isinstance(part, dict) and isinstance(part.get(\"text\"), str):\n                parts.append(part.get(\"text\"))\n            elif part is not None:\n                parts.append(str(part))\n        return \"\".join(parts)\n    if raw is None:\n        return \"\"\n    return str(raw)\n\ndef sanitize_feedback(text):\n    value = (text or \"\").strip()\n    if not value:\n        return \"\"\n\n    value = re.split(r\"(?im)^\\s*#{0,6}\\s*revised\\s*yaml\\s*:\\s*$\", value)[0]\n    value = re.sub(r\"(?is)```(?:yaml|yml)?\\s*.*?```\", \"\", value)\n\n    cleaned = []\n    for line in value.splitlines():\n        if re.match(r\"(?im)^\\s*#{1,6}\\s*issues\\s+and\\s+suggestions\\s*:\\s*$\", line):\n            continue\n        if re.match(r\"(?im)^\\s*issues\\s+and\\s+suggestions\\s*:\\s*$\", line):\n            continue\n        if re.match(r\"(?im)^\\s*#{1,6}\\s*revised\\s*yaml\\s*:\\s*$\", line):\n            continue\n        cleaned.append(line)\n\n    out = \"\\n\".join(cleaned).strip()\n    out = re.sub(r\"\\n{3,}\", \"\\n\\n\", out)\n    return out\n\ndef parse_verdict(text):\n    value = (text or \"\").strip()\n    lines = value.splitlines()\n    for i, line in enumerate(lines):\n        if line.strip().upper().startswith(\"STATUS:\"):\n            status_value = line.split(\":\", 1)[1].strip().upper()\n            if \"APPROVED\" in status_value and \"CHANGES\" not in status_value:\n                return \"APPROVED\", \"\"\n            if \"CHANGES\" in status_value:\n                feedback = \"\\n\".join(lines[i + 1:]).strip()\n                return \"CHANGES_NEEDED\", sanitize_feedback(feedback or value)\n    return \"CHANGES_NEEDED\", sanitize_feedback(value)\n\nout = []\nfor item in _items:\n    state = dict(item.get(\"json\", {}))\n    payload = extract_response_payload(state)\n\n    reviewer_response = \"\"\n    choices = payload.get(\"choices\") if isinstance(payload, dict) else None\n    if isinstance(choices, list) and choices:\n        message = ((choices[0] or {}).get(\"message\") or {})\n        reviewer_response = normalize_message_content(message.get(\"content\"))\n    reviewer_response = reviewer_response.strip()\n\n    if not (state.get(\"workflow_yaml\") or \"\").strip():\n        verdict_status = \"CHANGES_NEEDED\"\n        feedback = \"Converter returned an empty response; regenerate a complete GitHub Actions YAML workflow.\"\n    elif not reviewer_response:\n        verdict_status = \"CHANGES_NEEDED\"\n        feedback = \"Reviewer returned an empty response.\"\n    else:\n        verdict_status, feedback = parse_verdict(reviewer_response)\n\n    final_status = verdict_status\n    if final_status != \"APPROVED\" and int(state.get(\"iteration\", 0)) >= int(state.get(\"max_iterations\", 3)):\n        final_status = \"MAX_ITERATIONS\"\n\n    clean_feedback = sanitize_feedback(feedback)\n    state[\"status\"] = final_status\n    state[\"review_feedback\"] = \"\" if final_status == \"APPROVED\" else (clean_feedback or \"Reviewer response was unparseable.\")\n    state[\"done\"] = final_status in (\"APPROVED\", \"MAX_ITERATIONS\")\n\n    history = list(state.get(\"history\", []))\n    history.append({\n        \"iteration\": int(state.get(\"iteration\", 0)),\n        \"action\": \"review\",\n        \"result\": \"APPROVED\" if final_status == \"APPROVED\" else \"CHANGES NEEDED\",\n        \"comment\": \"\" if final_status == \"APPROVED\" else state[\"review_feedback\"].replace(\"\\n\", \"<br>\"),\n    })\n    state[\"history\"] = history\n    state[\"last_reviewer_output\"] = reviewer_response\n\n    state.pop(\"reviewer_request\", None)\n    state.pop(\"body\", None)\n    state.pop(\"data\", None)\n\n    out.append({\"json\": state})\n\nreturn out"
+      },
+      "id": "f2319844-2a73-4b9a-827f-04626661d925",
+      "name": "11 Parse Reviewer Verdict + History (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{$json.done}}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "condition-1772844267905-41fy5w7ze"
+            }
+          ],
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          }
+        },
+        "options": {}
+      },
+      "id": "b5210edc-4393-4b56-9244-bf7b611810d4",
+      "name": "12 Check Loop Completion",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -256,
+        -16
+      ],
+      "notesInFlow": true,
+      "onError": "continueErrorOutput",
+      "notes": "TRUE branch: finalize output. FALSE branch: iterate converter/reviewer loop."
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "def compute_confidence(status, iteration):\n    if status == \"APPROVED\" and iteration <= 2:\n        return \"HIGH\"\n    if status == \"APPROVED\" and iteration <= 4:\n        return \"MEDIUM\"\n    return \"LOW\"\n\nout = []\nfor item in _items:\n    state = dict(item.get(\"json\", {}))\n    iteration = int(state.get(\"iteration\", 0))\n    max_iterations = int(state.get(\"max_iterations\", 3))\n    status = state.get(\"status\", \"PENDING\")\n    confidence = compute_confidence(status, iteration)\n    generated_at = state.get(\"started_at\", \"\")\n\n    markdown_lines = [\n        \"# Conversion Report\",\n        \"\",\n        \"- Source: \" + str(state.get(\"source_path\", \"\")),\n        \"- Status: \" + str(status),\n        \"- Iterations: \" + str(iteration) + \"/\" + str(max_iterations),\n        \"- Confidence: \" + str(confidence),\n        \"- Generated: \" + str(generated_at),\n        \"\",\n        \"## Iteration History\",\n        \"\",\n        \"| Iteration | Action | Result | Comment |\",\n        \"|---|---|---|---|\",\n    ]\n\n    for row in state.get(\"history\", []):\n        comment = (row.get(\"comment\") or \"\").replace(\"|\", \"\\\\|\")\n        markdown_lines.append(\n            \"| \" + str(row.get(\"iteration\", \"\")) + \" | \" + str(row.get(\"action\", \"\")) + \" | \" + str(row.get(\"result\", \"\")) + \" | \" + comment + \" |\"\n        )\n\n    markdown_lines.extend([\n        \"\",\n        \"## Generated Workflow\",\n        \"\",\n        \"```yaml\",\n        state.get(\"workflow_yaml\", \"\") or \"# No YAML generated\",\n        \"```\",\n        \"\",\n        \"## Manual Verification Checklist\",\n        \"- [ ] Validate secrets/credentials mappings\",\n        \"- [ ] Validate Jenkins plugins and shared library substitutions\",\n        \"- [ ] Validate triggers, artifacts, and parallel job behavior\",\n        \"- [ ] Run yaml lint or actionlint\",\n    ])\n\n    report_markdown = \"\\n\".join(markdown_lines)\n    state[\"report_markdown\"] = report_markdown\n    state[\"confidence\"] = confidence\n    state[\"generated_at\"] = generated_at\n\n    out.append({\"json\": state})\n\nreturn out"
+      },
+      "id": "1bbc1b5d-3cd5-4b1a-b43c-53e9a37f4ce3",
+      "name": "13 Build Report + Output Payload (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        32,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{$binary.data.directory + '/' + $binary.data.fileName}}",
+        "options": {}
+      },
+      "id": "2af7b7f4-e0b7-40c8-813a-6a27de056366",
+      "name": "15 Write YAML to Disk",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        512,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{$binary.data.directory + '/' + $binary.data.fileName}}",
+        "options": {}
+      },
+      "id": "1c9bc59f-4441-48c5-b9d4-7550641c6c2f",
+      "name": "17 Write Report to Disk",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        512,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "out = []\nfor item in _items:\n    state = dict(item.get(\"json\", {}))\n    out.append({\n        \"json\": {\n            \"source_key\": state.get(\"source_key\"),\n            \"source_path\": state.get(\"source_path\"),\n            \"status\": state.get(\"status\"),\n            \"confidence\": state.get(\"confidence\"),\n            \"iterations\": state.get(\"iteration\"),\n            \"workflow_yaml_path\": state.get(\"output_yaml_path\"),\n            \"report_path\": state.get(\"output_report_path\"),\n        }\n    })\n\nreturn out"
+      },
+      "id": "40571a15-9ee7-4a76-867d-8a57392e7284",
+      "name": "18 Emit Run Summary (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        -16
+      ],
+      "notesInFlow": true,
+      "notes": "Returns concise per-source result metadata to webhook caller."
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agentic-converter/run",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "23740a22-4886-4f01-ab78-f0a3ff022ffd",
+      "name": "00 Webhook Trigger (POST /agentic-converter/run)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -3120,
+        -240
+      ],
+      "notesInFlow": true,
+      "webhookId": "9acd6fe8-0c9f-49da-95ce-a76c33b42e74",
+      "onError": "continueRegularOutput",
+      "notes": "Production entrypoint. Triggers full batch conversion for all Jenkinsfiles in /workspace/.data/input/**/Jenkinsfile."
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "workflow_yaml",
+        "options": {
+          "encoding": "utf8",
+          "fileName": "={{$json.output_yaml_path}}"
+        }
+      },
+      "id": "0c8e9c7f-2de0-4f95-af1a-c3b01f224e01",
+      "name": "14 Convert YAML Text to Binary",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        272,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "report_markdown",
+        "options": {
+          "encoding": "utf8",
+          "fileName": "={{$json.output_report_path}}"
+        }
+      },
+      "id": "980e711f-c609-420f-8ea2-16d63f336f64",
+      "name": "16 Convert Report Markdown to Binary",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        272,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "f5e9c2ae-86bb-4815-932d-794ff3d29dfa",
+      "name": "19 Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1072,
+        -16
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "11 Parse Reviewer Verdict + History (Python)": {
+      "main": [
+        [
+          {
+            "node": "12 Check Loop Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 Initialize Conversion State (Python)": {
+      "main": [
+        [
+          {
+            "node": "04 Build Converter Request (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 Build Converter Request (Python)": {
+      "main": [
+        [
+          {
+            "node": "05 Invoke Converter LLM",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "06 Merge Converter Request + Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 Merge Reviewer Request + Response": {
+      "main": [
+        [
+          {
+            "node": "11 Parse Reviewer Verdict + History (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 Merge Converter Request + Response": {
+      "main": [
+        [
+          {
+            "node": "07 Parse Converter Output + Iteration (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "12 Check Loop Completion": {
+      "main": [
+        [
+          {
+            "node": "13 Build Report + Output Payload (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "04 Build Converter Request (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 Invoke Converter LLM": {
+      "main": [
+        [
+          {
+            "node": "06 Merge Converter Request + Response",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "07 Parse Converter Output + Iteration (Python)": {
+      "main": [
+        [
+          {
+            "node": "08 Build Reviewer Request (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 Invoke Reviewer LLM": {
+      "main": [
+        [
+          {
+            "node": "10 Merge Reviewer Request + Response",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "00 Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "01 Read Jenkinsfiles from Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 Build Reviewer Request (Python)": {
+      "main": [
+        [
+          {
+            "node": "09 Invoke Reviewer LLM",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "10 Merge Reviewer Request + Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 Read Jenkinsfiles from Input": {
+      "main": [
+        [
+          {
+            "node": "02 Extract Jenkinsfile Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 Extract Jenkinsfile Text": {
+      "main": [
+        [
+          {
+            "node": "03 Initialize Conversion State (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "00 Webhook Trigger (POST /agentic-converter/run)": {
+      "main": [
+        [
+          {
+            "node": "01 Read Jenkinsfiles from Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "13 Build Report + Output Payload (Python)": {
+      "main": [
+        [
+          {
+            "node": "18 Emit Run Summary (Python)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "14 Convert YAML Text to Binary",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "16 Convert Report Markdown to Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "14 Convert YAML Text to Binary": {
+      "main": [
+        [
+          {
+            "node": "15 Write YAML to Disk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "16 Convert Report Markdown to Binary": {
+      "main": [
+        [
+          {
+            "node": "17 Write Report to Disk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "18 Emit Run Summary (Python)": {
+      "main": [
+        [
+          {
+            "node": "19 Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "4582a027-0dc6-4541-9f9a-ae9d920d4cc5",
+  "meta": {
+    "instanceId": "a45183279af68266491018f081e6145e8e3b5385eb69ce28920b5fd5b44b6ff0"
+  },
+  "id": "YDuINEjColWH6oMZ",
+  "tags": []
+}
