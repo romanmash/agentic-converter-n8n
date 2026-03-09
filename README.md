@@ -63,6 +63,7 @@ Defined in `docker-compose.yml`:
 `N8N_ENCRYPTION_KEY`, `N8N_USER_MANAGEMENT_JWT_SECRET`, and `N8N_RUNNERS_AUTH_TOKEN`.
 
 If you manage n8n through MCP/API tooling, keep `N8N_PUBLIC_API_DISABLED=false` (the compose default).
+For Podman demos across different physical networks, keep `LM_STUDIO_BASE_URL=http://172.18.240.1:1234/v1`.
 
 2. Start:
 
@@ -92,12 +93,26 @@ podman compose down
 5. Import `src/workflows/converter_workflow.json`.
 6. Execute workflow.
 
+## Windows firewall for WSL virtual network
+
+Run once in elevated PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "LM Studio - WSL" -Direction Inbound -Protocol TCP -LocalPort 1234 -RemoteAddress 172.16.0.0/12 -Action Allow
+```
+
+Optional runtime connectivity check:
+
+```powershell
+podman exec n8n-agentic sh -lc "wget -qO- http://172.18.240.1:1234/v1/models"
+```
+
 ## Runtime behavior
 
 - Triggers: Manual and Webhook (`POST /webhook/agentic-converter/run`).
 - Both triggers process all matching files from `/workspace/.data/input/**/Jenkinsfile`.
 - Outputs are written under `/workspace/.data/output/<index>/`.
-- LM Studio call target is embedded in workflow code (`config.base_url`), not auto-read from `.env` `LM_STUDIO_*`.
+- LM Studio call target is resolved from payload override (`lm_studio_base_url`), then environment (`LM_STUDIO_BASE_URL`), then fallback (`http://172.18.240.1:1234/v1`).
 
 ## Notes on `src/`
 

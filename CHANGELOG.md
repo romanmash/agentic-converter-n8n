@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project follows [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-03-09
+
+### Changed
+
+- Added `LM_STUDIO_*` and `MAX_ITERATIONS` env propagation to both `n8n` and `n8n-runner` services.
+- Updated workflow initialization to resolve LM Studio endpoint/model/key from payload or environment, with `http://172.18.240.1:1234/v1` fallback.
+- Updated docs with WSL virtual-network firewall guidance (`172.16.0.0/12`) and container connectivity test using `172.18.240.1`.
+
 ## [1.0.0] - 2026-03-07
 
 ### Added
