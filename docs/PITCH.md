@@ -1,4 +1,4 @@
-# AgenticConverter_n8n — Pitch
+# Agentic Converter n8n — Pitch
 
 ## 1. What It Is
 
@@ -8,7 +8,7 @@ An n8n-based app that converts Jenkinsfiles to GitHub Actions YAML using an iter
 
 - Visual orchestration in n8n
 - Deterministic loop control and observability in execution traces
-- Direct disk I/O from repo `.data/input` to `.data/output`
+- Direct disk I/O via `/workspace/.data/input` to `/workspace/.data/output`
 - Containerized execution with external n8n runners for Python Code nodes
 
 ## 3. Architecture
@@ -67,5 +67,6 @@ flowchart LR
 
 ## 7. Demonstration Scope
 
-- Two sample Jenkinsfiles under `.data/input/1` and `.data/input/2`
-- Generated sample outputs and reports under `.data/output/1` and `.data/output/2`
+- Runtime conversion paths are under [`.data/`](../.data/).
+- Demo input Jenkinsfiles: [`docs/data-demo/input/1/Jenkinsfile`](data-demo/input/1/Jenkinsfile), [`docs/data-demo/input/2/Jenkinsfile`](data-demo/input/2/Jenkinsfile)
+- Demo generated outputs: [`docs/data-demo/output/1/`](data-demo/output/1/), [`docs/data-demo/output/2/`](data-demo/output/2/)

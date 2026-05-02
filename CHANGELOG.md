@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.1.1] - 2026-05-01
+
+### Changed
+
+- Updated runtime directory tracking policy for `.data/input` and `.data/output`
+- Added versioned demo dataset under `docs/data-demo/` (input Jenkinsfiles + output `ci.yml`/`report.md`)
+- Polished `README.md`, `CONTRIBUTING.md`, `docs/PITCH.md`, and `LICENSE` to align runtime-vs-demo data policy
+- Simplified `.gitignore` with explicit runtime data rules for n8n project behavior
+
 ## [1.1.0] - 2026-03-09
 
 ### Changed

@@ -1,7 +1,53 @@
+# --------------------------------------------------
+# OS / editor noise
+# --------------------------------------------------
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+
+# --------------------------------------------------
+# Local environment and secrets (never commit)
+# --------------------------------------------------
 .env
-.data/
-__pycache__/
-node_modules/
-.tmp/
-.venv/
+.env.local
+.env.*.local
+!.env.example
 config/config.local.json
+
+# --------------------------------------------------
+# Python / Node cache and build outputs
+# --------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+
+# --------------------------------------------------
+# Runtime and temporary project data
+# --------------------------------------------------
+.data/**
+!.data/input/
+!.data/input/.gitkeep
+!.data/output/
+!.data/output/.gitkeep
+
+.tmp/
+.cache/
+coverage/
+logs/
+*.log
+
+# --------------------------------------------------
+# IDE / AI tooling local settings
+# --------------------------------------------------
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
